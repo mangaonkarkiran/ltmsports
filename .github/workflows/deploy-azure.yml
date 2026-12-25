@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - kiran_sports
   workflow_dispatch:
 
 permissions:
