@@ -42,6 +42,9 @@ jobs:
           mkdir -p deploy
           cp -a .next/standalone/. deploy/
 
+          mkdir -p deploy/node_modules/@swc/helpers
+          cp -a node_modules/@swc/helpers/. deploy/node_modules/@swc/helpers/
+
           if [ -d public ]; then
             cp -a public deploy/public
           fi
