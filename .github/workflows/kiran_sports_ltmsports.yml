@@ -43,7 +43,11 @@ jobs:
           cp -a .next/standalone/. deploy/
 
           mkdir -p deploy/node_modules/@swc/helpers
-          cp -a node_modules/@swc/helpers/. deploy/node_modules/@swc/helpers/
+          SWC_HELPERS_DIR="$(dirname "$(node -p "require.resolve('@swc/helpers/package.json')")")"
+          cp -RL "$SWC_HELPERS_DIR"/. deploy/node_modules/@swc/helpers/
+          cd deploy
+          node -e "require('@swc/helpers/_/_interop_require_default')"
+          cd ..
 
           if [ -d public ]; then
             cp -a public deploy/public
