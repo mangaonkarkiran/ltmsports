@@ -84,6 +84,16 @@ export default async function ProductPage({ params }: ProductPageProps) {
             </div>
             <p className={`mt-2 text-sm font-semibold ${product.stock > 0 ? "text-primary" : "text-destructive"}`}>{product.stock > 0 ? "In stock" : "Out of stock"}</p>
             <p className="my-6 leading-relaxed text-muted-foreground">{product.description}</p>
+            {Object.keys(product.specifications ?? {}).length ? (
+              <dl className="mb-6 grid grid-cols-2 gap-3 rounded-lg border border-border bg-background/40 p-4">
+                {Object.entries(product.specifications ?? {}).map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="font-[var(--font-mono)] text-[10px] uppercase text-muted-foreground">{label}</dt>
+                    <dd className="mt-1 text-sm font-medium">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
             <AddToCart variants={product.variants ?? []} />
           </div>
         </section>

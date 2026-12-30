@@ -22,11 +22,13 @@ export interface AssistantProduct {
   name: string;
   brand: string;
   category: string;
+  categorySlug?: string;
   price: number;
   originalPrice: number | null;
   rating: number;
   imageUrl: string;
   stock: number;
+  specifications?: Record<string, string>;
   // One-sentence "why this matches" text, set only on the final recommendation list.
   reason?: string;
 }
@@ -45,10 +47,12 @@ export function toAssistantProduct(product: ProductDto): AssistantProduct {
     name: product.name,
     brand: product.brand,
     category: product.category.name,
+    categorySlug: product.category.slug,
     price: product.price,
     originalPrice: product.originalPrice,
     rating: product.rating,
     imageUrl: product.imageUrl,
     stock: product.stock,
+    specifications: product.specifications,
   };
 }

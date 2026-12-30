@@ -22,6 +22,7 @@ function productRowToDto(row: {
   name: string;
   brand: string;
   description: string;
+  specifications: Record<string, string>;
   price: number;
   originalPrice: number | null;
   rating: number;
@@ -39,6 +40,7 @@ function productRowToDto(row: {
     name: row.name,
     brand: row.brand,
     description: row.description,
+    specifications: row.specifications ?? {},
     price: row.price,
     originalPrice: row.originalPrice,
     rating: row.rating / 10,
@@ -60,6 +62,7 @@ const productSelection = {
   name: products.name,
   brand: products.brand,
   description: products.description,
+  specifications: products.specifications,
   price: products.price,
   originalPrice: products.originalPrice,
   rating: products.rating,

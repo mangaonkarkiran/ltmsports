@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { getCurrentUser } from "@/lib/auth/session";
-import { completeDummyPayment, createRazorpayOrder, verifyRazorpayPayment, type RazorpayOrder } from "@/lib/payments/razorpay";
+import { createRazorpayOrder, verifyRazorpayPayment, type RazorpayOrder } from "@/lib/payments/razorpay";
 import { getCart } from "@/lib/store/cart";
 import { createGuestOrder } from "@/lib/store/orders";
 import { getCurrentAnonymousSession } from "@/lib/store/session";
@@ -43,34 +43,58 @@ export async function checkoutAction(_state: CheckoutState, formData: FormData):
   const user = await getCurrentUser();
   if (!user) redirect("/login?redirect=/checkout");
 
-  if (formData.get("phase") === "payment") {
-    const razorpayOrderId = formData.get("razorpayOrderId")?.toString();
-    if (!razorpayOrderId) return { message: "Your payment session expired. Please try again." };
-
-    const payment = completeDummyPayment(razorpayOrderId);
-    if (!verifyRazorpayPayment(payment)) return { message: "Payment verification failed. Please try again." };
-
-    let publicToken: string;
-    try {
-      publicToken = (await createGuestOrder(session.id, result.data, user.id, payment)).publicToken;
-    } catch (error) {
-      return { message: error instanceof Error ? error.message : "Could not place the order." };
-    }
-    await ensureAddressSaved(user.id, {
-      fullName: result.data.guestName,
-      phone: result.data.guestPhone,
-      addressLine1: result.data.addressLine1,
-      addressLine2: result.data.addressLine2,
-      city: result.data.city,
-      state: result.data.state,
-      postalCode: result.data.postalCode,
-    });
-    redirect(`/orders/${publicToken}`);
-  }
-
   const cart = await getCart(session.id);
   if (!cart?.items.length) return { message: "Your cart is empty." };
 
-  const razorpay = createRazorpayOrder({ amount: cart.total, receipt: session.id });
+  let razorpay: RazorpayOrder;
+  try {
+    razorpay = await createRazorpayOrder({ amount: cart.total, sessionId: session.id });
+  } catch (error) {
+    return { message: error instanceof Error ? error.message : "Razorpay is unavailable." };
+  }
   return { message: "", stage: "payment", checkout: result.data, razorpay };
+}
+
+const paymentCompletionSchema = z.object({
+  orderId: z.string().min(8).max(64),
+  paymentId: z.string().min(8).max(64),
+  signature: z.string().regex(/^[a-f\d]{64}$/i),
+  amount: z.number().int().positive(),
+  expiresAt: z.number().int().positive(),
+  sessionToken: z.string().regex(/^[a-f\d]{64}$/i),
+  checkout: checkoutSchema,
+});
+
+export async function completeRazorpayCheckout(input: unknown): Promise<never> {
+  const parsed = paymentCompletionSchema.safeParse(input);
+  if (!parsed.success) throw new Error("Payment details were incomplete. Please review checkout and try again.");
+  const session = await getCurrentAnonymousSession();
+  if (!session) throw new Error("Your cart session has expired.");
+  const user = await getCurrentUser();
+  if (!user) redirect("/login?redirect=/checkout");
+
+  const cart = await getCart(session.id);
+  if (!cart?.items.length) throw new Error("Your cart is empty.");
+  if (cart.total !== parsed.data.amount) throw new Error("Your cart total changed. Review checkout again.");
+
+  const payment = await verifyRazorpayPayment({
+    orderId: parsed.data.orderId,
+    paymentId: parsed.data.paymentId,
+    signature: parsed.data.signature,
+    amount: parsed.data.amount,
+    sessionId: session.id,
+    expiresAt: parsed.data.expiresAt,
+    sessionToken: parsed.data.sessionToken,
+  });
+  const { publicToken } = await createGuestOrder(session.id, parsed.data.checkout, user.id, payment);
+  await ensureAddressSaved(user.id, {
+    fullName: parsed.data.checkout.guestName,
+    phone: parsed.data.checkout.guestPhone,
+    addressLine1: parsed.data.checkout.addressLine1,
+    addressLine2: parsed.data.checkout.addressLine2,
+    city: parsed.data.checkout.city,
+    state: parsed.data.checkout.state,
+    postalCode: parsed.data.checkout.postalCode,
+  });
+  redirect(`/orders/${publicToken}`);
 }

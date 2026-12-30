@@ -6,6 +6,8 @@ import { z } from "zod";
 
 import { createAdminSession, getAdminSession, revokeAdminSession, verifyAdminPassword } from "@/lib/admin/auth";
 import { saveAdminProduct } from "@/lib/admin/products";
+import { advanceDemoShipment } from "@/lib/store/orders";
+import { updateSupportRequestStatus } from "@/lib/store/support";
 
 export type AdminLoginState = { message: string };
 
@@ -63,4 +65,40 @@ export async function saveProductAction(_state: AdminProductState, formData: For
     return { message: error instanceof Error ? error.message : "Could not save the product." };
   }
   redirect(`/admin/products/${productId}`);
+}
+
+export async function advanceDemoShipmentAction(formData: FormData) {
+  if (!(await getAdminSession())) redirect("/admin/login");
+  const parsed = z.object({
+    shipmentId: z.string().uuid(),
+    status: z.enum(["picked_up", "in_transit", "out_for_delivery", "delivered", "exception"]),
+  }).safeParse(Object.fromEntries(formData));
+  if (!parsed.success) redirect("/admin/orders?error=invalid-update");
+  try {
+    await advanceDemoShipment(parsed.data.shipmentId, parsed.data.status);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not update demo shipment.";
+    redirect(`/admin/orders?error=${encodeURIComponent(message)}`);
+  }
+  revalidatePath("/admin/orders");
+  revalidatePath("/account");
+  redirect("/admin/orders?updated=1");
+}
+
+export async function reviewSupportRequestAction(formData: FormData) {
+  if (!(await getAdminSession())) redirect("/admin/login");
+  const parsed = z.object({
+    requestId: z.string().uuid(),
+    status: z.enum(["approved", "rejected", "completed"]),
+  }).safeParse(Object.fromEntries(formData));
+  if (!parsed.success) redirect("/admin/support?error=invalid-update");
+  try {
+    await updateSupportRequestStatus(parsed.data.requestId, parsed.data.status);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not update the support request.";
+    redirect(`/admin/support?error=${encodeURIComponent(message)}`);
+  }
+  revalidatePath("/admin/support");
+  revalidatePath("/account");
+  redirect("/admin/support?updated=1");
 }

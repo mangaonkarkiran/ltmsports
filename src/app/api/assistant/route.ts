@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { getCurrentUser } from "@/lib/auth/session";
+import { writeAgentAuditEvent } from "@/lib/ai/audit";
 import { runShoppingAgent } from "@/lib/ai/agent";
 import { OllamaUnavailableError } from "@/lib/ai/ollama";
 
@@ -58,11 +61,47 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "Invalid chat request." }, { status: 400 });
   }
 
+  const requestId = randomUUID();
+  let actorUserId: string | null = null;
+  const startedAt = Date.now();
   try {
-    const result = await runShoppingAgent(parsed.data.messages, AbortSignal.timeout(45_000));
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+    const user = await getCurrentUser();
+    actorUserId = user?.id ?? null;
+    await writeAgentAuditEvent({
+      requestId,
+      actorUserId,
+      eventType: "request",
+      outcome: "accepted",
+      metadata: { messageCount: parsed.data.messages.length },
+    });
+    const result = await runShoppingAgent(parsed.data.messages, AbortSignal.timeout(45_000), { requestId, actorUserId });
+    await writeAgentAuditEvent({
+      requestId,
+      actorUserId,
+      eventType: "response",
+      outcome: "success",
+    });
+    return NextResponse.json(result, {
+      headers: { "Cache-Control": "no-store", "X-Request-Id": requestId },
+    });
   } catch (error) {
-    const message = error instanceof OllamaUnavailableError ? error.message : "The shopping assistant is temporarily unavailable.";
-    return NextResponse.json({ message, products: [], suggestions: [] }, { status: 503 });
+    if (error instanceof OllamaUnavailableError) {
+      await writeAgentAuditEvent({
+        requestId,
+        actorUserId,
+        eventType: "error",
+        outcome: "provider_unavailable",
+        durationMs: Date.now() - startedAt,
+      });
+      return NextResponse.json({ message: error.message, products: [], suggestions: [] }, { status: 503 });
+    }
+    await writeAgentAuditEvent({
+      requestId,
+      actorUserId,
+      eventType: "error",
+      outcome: "request_failed",
+      durationMs: Date.now() - startedAt,
+    });
+    return NextResponse.json({ message: "The shopping assistant is temporarily unavailable.", products: [], suggestions: [] }, { status: 503 });
   }
 }

@@ -1,57 +1,57 @@
-import { CheckCircle2, MessageSquare, RefreshCw, ShieldCheck, Truck } from "lucide-react";
+import { Boxes, CheckCircle2, MessageSquare, Scale, UserRound } from "lucide-react";
 import { OpenGearGuideButton } from "@/app/components/OpenGearGuideButton";
 
 export function TrustStrip() {
   const trustPoints = [
     {
-      icon: Truck,
-      title: "Fast Delivery",
-      description: "Express dispatch on orders across India",
+      icon: Boxes,
+      title: "Catalog-aware picks",
+      description: "Browse products available in the LTM Sports catalog",
     },
     {
-      icon: RefreshCw,
-      title: "Easy Returns",
-      description: "30-day hassle-free exchanges & returns",
-    },
-    {
-      icon: ShieldCheck,
-      title: "Secure Payments",
-      description: "256-bit encrypted checkout & safe pay",
+      icon: Scale,
+      title: "Compare options",
+      description: "Review price, rating, category, and availability",
     },
     {
       icon: CheckCircle2,
-      title: "Authentic Gear",
-      description: "100% genuine products directly from brands",
+      title: "Stock checked",
+      description: "Cart and checkout validate current availability",
+    },
+    {
+      icon: UserRound,
+      title: "Your account",
+      description: "View your orders from your signed-in account",
     },
     {
       icon: MessageSquare,
       title: "Gear Guide AI",
-      description: "Contextual advice on picking the right item",
+      description: "Ask about sport, goals, and budget",
       isAi: true,
     },
   ];
 
   return (
-    <section aria-labelledby="trust-title" className="border-y border-border bg-card/60 py-8 backdrop-blur-sm">
+    <section aria-labelledby="trust-title" className="border-y border-border bg-card/50 py-10 sm:py-12">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="mb-6 text-center">
+        <div className="mb-7 text-center">
           <p className="font-[var(--font-mono)] text-[10px] font-semibold uppercase tracking-widest text-primary">
-            Trusted Sports Ecommerce
+            Shopping tools
           </p>
           <h2 id="trust-title" className="font-[var(--font-barlow)] text-2xl font-bold uppercase sm:text-3xl">
-            Why shop with LTM Sports?
+            Make a more confident choice
           </h2>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5 sm:gap-4 lg:gap-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 sm:gap-4">
           {trustPoints.map((point) => {
             const Icon = point.icon;
             return (
               <div
                 key={point.title}
-                className="group flex flex-col items-center rounded-lg border border-border/80 bg-background/80 p-4 text-center transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-md"
+                className="flex flex-col items-center rounded-xl border border-border/80 bg-background/80 p-4 text-center sm:p-5"
               >
-                <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary transition-transform duration-300 group-hover:scale-110">
+                <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
                   <Icon size={21} />
                 </span>
                 <h3 className="font-semibold text-sm leading-snug">{point.title}</h3>

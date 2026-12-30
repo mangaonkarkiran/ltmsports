@@ -5,9 +5,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { StoreHeader } from "@/app/components/StoreHeader";
+import { ShipmentTimeline } from "@/app/components/ShipmentTimeline";
 import { formatDeliveryWindow, getDeliveryWindow } from "@/lib/store/delivery";
 import { formatPrice } from "@/lib/store/format";
-import { getOrderByPublicToken } from "@/lib/store/orders";
+import { getOrderByPublicToken, getShipmentTimeline } from "@/lib/store/orders";
 
 export const metadata: Metadata = { title: "Order Confirmed" };
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export default async function OrderPage({ params }: { params: Promise<{ token: s
   const order = await getOrderByPublicToken((await params).token);
   if (!order) notFound();
   const deliveryWindow = getDeliveryWindow(new Date(order.createdAt), order.city, order.state);
+  const shipment = await getShipmentTimeline(order.id);
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -28,7 +30,7 @@ export default async function OrderPage({ params }: { params: Promise<{ token: s
           <p className="mt-3 text-muted-foreground">Thanks, {order.guestName}. Your order is confirmed. Keep this private page URL to reference the order, or find it anytime in your <Link href="/account" className="font-medium text-primary hover:underline">account order history</Link>.</p>
           {order.paymentStatus === "paid" && (
             <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-              Paid via Razorpay · {order.razorpayPaymentId}
+              Demo payment · {order.paymentReference}
             </p>
           )}
           <div className="my-7 border-y border-border py-5">
@@ -47,6 +49,7 @@ export default async function OrderPage({ params }: { params: Promise<{ token: s
             <div><h2 className="font-[var(--font-barlow)] text-lg font-bold uppercase">Delivery to</h2><address className="mt-2 text-sm not-italic leading-relaxed text-muted-foreground">{order.addressLine1}<br />{order.addressLine2 ? <>{order.addressLine2}<br /></> : null}{order.city}, {order.state} {order.postalCode}</address><p className="mt-2 text-xs text-muted-foreground">Shipped from our Hinjewadi, Pune warehouse.</p></div>
             <dl className="space-y-2 text-sm"><div className="flex justify-between"><dt className="text-muted-foreground">Status</dt><dd className="capitalize text-primary">{order.status}</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">Delivery</dt><dd>Free</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">Arriving</dt><dd className="font-medium text-primary">{formatDeliveryWindow(deliveryWindow)}</dd></div><div className="flex justify-between border-t border-border pt-2 text-base font-semibold"><dt>Total</dt><dd>{formatPrice(order.total)}</dd></div></dl>
           </div>
+          <ShipmentTimeline shipment={shipment} />
           <Link href="/products" className="mt-8 inline-flex rounded-md bg-primary px-5 py-3 font-semibold text-primary-foreground">Continue shopping</Link>
         </div>
       </main>

@@ -1,4 +1,4 @@
-import { Boxes, LayoutDashboard, LogOut, Store } from "lucide-react";
+import { Boxes, LayoutDashboard, LogOut, MessageSquareText, PackageCheck, Store } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -17,6 +17,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <nav className="ml-auto flex items-center gap-1" aria-label="Admin navigation">
             <Link href="/admin" className="flex h-10 items-center gap-2 rounded-md px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"><LayoutDashboard size={16} /> Dashboard</Link>
             <Link href="/admin/products" className="flex h-10 items-center gap-2 rounded-md px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"><Boxes size={16} /> Products</Link>
+            <Link href="/admin/orders" className="flex h-10 items-center gap-2 rounded-md px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"><PackageCheck size={16} /> Demo orders</Link>
+            <Link href="/admin/support" className="flex h-10 items-center gap-2 rounded-md px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"><MessageSquareText size={16} /> Support</Link>
             <Link href="/" className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary" aria-label="View storefront"><Store size={17} /></Link>
             <form action={adminLogoutAction}><button className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary" aria-label="Sign out"><LogOut size={17} /></button></form>
           </nav>

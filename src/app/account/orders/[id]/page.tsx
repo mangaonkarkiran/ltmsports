@@ -5,10 +5,13 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { StoreHeader } from "@/app/components/StoreHeader";
+import { OrderSupportPanel } from "@/app/components/OrderSupportPanel";
+import { ShipmentTimeline } from "@/app/components/ShipmentTimeline";
 import { getCurrentUser } from "@/lib/auth/session";
 import { formatDeliveryWindow, getDeliveryWindow } from "@/lib/store/delivery";
 import { formatPrice } from "@/lib/store/format";
-import { getOrderForUser } from "@/lib/store/orders";
+import { getOrderForUser, getShipmentTimeline } from "@/lib/store/orders";
+import { getSupportRequestsForOrder } from "@/lib/store/support";
 
 export const metadata: Metadata = { title: "Order Details" };
 export const dynamic = "force-dynamic";
@@ -19,6 +22,10 @@ export default async function AccountOrderPage({ params }: { params: Promise<{ i
 
   const order = await getOrderForUser((await params).id, user.id);
   if (!order) notFound();
+  const [shipment, requests] = await Promise.all([
+    getShipmentTimeline(order.id),
+    getSupportRequestsForOrder(order.id, user.id),
+  ]);
   const deliveryWindow = getDeliveryWindow(new Date(order.createdAt), order.city, order.state);
 
   return (
@@ -32,7 +39,7 @@ export default async function AccountOrderPage({ params }: { params: Promise<{ i
           <h1 className="font-[var(--font-barlow)] text-4xl font-extrabold uppercase sm:text-5xl">Order details</h1>
           {order.paymentStatus === "paid" && (
             <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-              Paid via Razorpay · {order.razorpayPaymentId}
+              Demo payment · {order.paymentReference}
             </p>
           )}
           <div className="my-7 border-y border-border py-5">
@@ -51,6 +58,8 @@ export default async function AccountOrderPage({ params }: { params: Promise<{ i
             <div><h2 className="font-[var(--font-barlow)] text-lg font-bold uppercase">Delivered to</h2><address className="mt-2 text-sm not-italic leading-relaxed text-muted-foreground">{order.addressLine1}<br />{order.addressLine2 ? <>{order.addressLine2}<br /></> : null}{order.city}, {order.state} {order.postalCode}</address><p className="mt-2 text-xs text-muted-foreground">Shipped from our Hinjewadi, Pune warehouse.</p></div>
             <dl className="space-y-2 text-sm"><div className="flex justify-between"><dt className="text-muted-foreground">Status</dt><dd className="capitalize text-primary">{order.status}</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">Delivery</dt><dd>Free</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">Arriving</dt><dd className="font-medium text-primary">{formatDeliveryWindow(deliveryWindow)}</dd></div><div className="flex justify-between border-t border-border pt-2 text-base font-semibold"><dt>Total</dt><dd>{formatPrice(order.total)}</dd></div></dl>
           </div>
+          <ShipmentTimeline shipment={shipment} />
+          <OrderSupportPanel orderId={order.id} items={order.items.map((item) => ({ id: item.id, productName: item.productName }))} requests={requests} />
           <Link href="/products" className="mt-8 inline-flex rounded-md bg-primary px-5 py-3 font-semibold text-primary-foreground">Continue shopping</Link>
         </div>
       </main>

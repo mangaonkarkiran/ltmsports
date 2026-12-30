@@ -1,8 +1,7 @@
 "use client";
 
-import { ChevronRight, Sparkles, Star, X } from "lucide-react";
+import { Sparkles, Star, X } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
 import { useEffect } from "react";
 
 import { useCompare } from "@/lib/store/compare-context";
@@ -162,6 +161,29 @@ export function CompareModal() {
                       {item.description || item.reason || "High performance sports gear."}
                     </td>
                   ))}
+                </tr>
+              ) : null}
+
+              {compareItems.some((item) => Object.keys(item.specifications ?? {}).length > 0) ? (
+                <tr>
+                  <td className="p-3 font-medium text-muted-foreground align-top">Specifications</td>
+                  {compareItems.map((item) => {
+                    const entries = Object.entries(item.specifications ?? {});
+                    return (
+                      <td key={item.id} className="p-3 align-top">
+                        {entries.length ? (
+                          <dl className="space-y-2">
+                            {entries.map(([label, value]) => (
+                              <div key={label}>
+                                <dt className="text-[10px] uppercase text-muted-foreground">{label}</dt>
+                                <dd className="text-xs">{value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        ) : <span className="text-xs text-muted-foreground">Not provided in catalog</span>}
+                      </td>
+                    );
+                  })}
                 </tr>
               ) : null}
 

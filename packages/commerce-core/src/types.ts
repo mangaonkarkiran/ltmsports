@@ -19,6 +19,7 @@ export interface ProductDto {
   name: string;
   brand: string;
   description: string;
+  specifications?: Record<string, string>;
   price: number;
   originalPrice: number | null;
   rating: number;

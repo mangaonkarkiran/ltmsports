@@ -2,7 +2,9 @@ import "server-only";
 
 import { z } from "zod";
 
-import { assistantTools, executeAssistantTool } from "./tools";
+import { assistantTools, executeAssistantTool, type ToolResult } from "./tools";
+import { writeAgentAuditEvent } from "./audit";
+import { validateAssistantCandidates } from "./constraints";
 import type { OllamaMessage } from "./ollama";
 import { runAgentChatStep } from "./python-agent-client";
 import { getAgentRoute } from "./orchestrator-adapter";
@@ -16,11 +18,11 @@ Help customers choose sports products based on activity, intended use, budget, b
 
 Rules:
 - Recommend only products returned by tools in this conversation or provided in comparison queries.
-- Catalog tools are authoritative for names, prices, discounts, descriptions, variants, and stock.
+- Catalog tools are authoritative for names, prices, discounts, descriptions, structured specifications, variants, and stock.
 - Never invent or alter products, features, prices, reviews, variants, or availability.
 - Use search_products before naming or recommending any new product. If it returns no good matches, try search_products_semantic once.
 - For comparison requests ("Which one is right for me?", "Compare these products"):
-  1. Evaluate the products based on price, rating, features, cushioning/specs, and running/intended use.
+  1. Evaluate the products based on price, rating, and only the structured specifications returned by catalog tools. If a specification is missing, say it is not provided; do not infer it from prose.
   2. Clearly declare your top recommendation in bold: "**My recommendation: [Product Name]**".
   3. Provide a concise 1-sentence tagline explaining why (e.g. "Best value for daily running under ₹10,000.").
   4. Summarize key differences concisely under "What are the differences?".
@@ -28,7 +30,9 @@ Rules:
 - Once you have matching products, call present_products exactly once to finalize your reply: a short 1-2 sentence "message" plus one "why" sentence per recommended product id, using only catalog facts and the customer's stated needs. Do not describe individual products in the message text.
 - Express prices in INR.
 - Do not request passwords, payment card details, or unnecessary personal information.
-- The assistant is read-only. Direct customers to product pages to choose a variant and add to cart.`;
+- The assistant is read-only. Direct customers to product pages to choose a variant and add to cart.
+- For an order-status request, use get_my_order_status only when the customer provides an exact order number. The tool verifies ownership from the signed-in server session; never ask for or expose another person's order details, address, email, or phone.
+- Never infer carrier tracking from the internal order status. State clearly when live shipment events are unavailable.`;
 
 const presentProductsSchema = z.object({
   message: z.string().trim().max(600),
@@ -48,7 +52,11 @@ function suggestionsFor(products: AssistantProduct[]): string[] {
   return ["Running shoes under ₹10,000", "Build a beginner yoga kit", "Suggest recovery gear"];
 }
 
-export async function runShoppingAgent(history: ChatMessage[], signal: AbortSignal): Promise<AssistantResponse> {
+export async function runShoppingAgent(
+  history: ChatMessage[],
+  signal: AbortSignal,
+  context: { requestId: string; actorUserId: string | null },
+): Promise<AssistantResponse> {
   const latestUserMessage = [...history].reverse().find((message) => message.role === "user")?.content ?? "";
   const orchestratorRoute = getAgentRoute(latestUserMessage);
   const systemPrompt = `${SYSTEM_PROMPT}\n\nOrchestrator routing: primary agent=${orchestratorRoute.primaryAgentId}; reasoning=${orchestratorRoute.reasoning}`;
@@ -89,6 +97,7 @@ export async function runShoppingAgent(history: ChatMessage[], signal: AbortSign
           const recommended: AssistantProduct[] = [];
           for (const rec of parsed.data.recommendations) {
             const product = products.get(rec.product_id);
+            if (product && !validateAssistantCandidates([product], lastFilters).length) continue;
             if (product) recommended.push({ ...product, reason: rec.why });
             if (recommended.length >= 4) break;
           }
@@ -98,6 +107,13 @@ export async function runShoppingAgent(history: ChatMessage[], signal: AbortSign
           // text ("here are some great options") and no products. Give it the real ids and
           // one chance to correct itself, the same way an invalid-schema call already can.
           if (recommended.length === 0 && parsed.data.recommendations.length > 0) {
+            await writeAgentAuditEvent({
+              requestId: context.requestId,
+              actorUserId: context.actorUserId,
+              eventType: "tool",
+              toolName: call.function.name,
+              outcome: "rejected_unknown_product_ids",
+            });
             const validIds = [...products.keys()];
             messages.push({
               role: "tool",
@@ -110,6 +126,14 @@ export async function runShoppingAgent(history: ChatMessage[], signal: AbortSign
             });
             continue;
           }
+          await writeAgentAuditEvent({
+            requestId: context.requestId,
+            actorUserId: context.actorUserId,
+            eventType: "tool",
+            toolName: call.function.name,
+            outcome: "success",
+            metadata: { recommendationCount: recommended.length },
+          });
           return {
             message: parsed.data.message.trim() || "Here is what I found:",
             products: recommended,
@@ -117,6 +141,13 @@ export async function runShoppingAgent(history: ChatMessage[], signal: AbortSign
             catalogFilters: lastFilters,
           };
         }
+        await writeAgentAuditEvent({
+          requestId: context.requestId,
+          actorUserId: context.actorUserId,
+          eventType: "tool",
+          toolName: call.function.name,
+          outcome: "invalid_arguments",
+        });
         messages.push({
           role: "tool",
           tool_name: call.function.name,
@@ -125,19 +156,45 @@ export async function runShoppingAgent(history: ChatMessage[], signal: AbortSign
         continue;
       }
 
+      const toolStartedAt = Date.now();
+      let result: ToolResult;
       try {
-        const result = await executeAssistantTool(call.function.name, call.function.arguments);
-        for (const product of result.products) products.set(product.id, product);
-        if (result.filters) lastFilters = result.filters;
-        messages.push({
-          role: "tool",
-          tool_name: call.function.name,
-          content: JSON.stringify(result.content),
-        });
+        result = await executeAssistantTool(call.function.name, call.function.arguments, { userId: context.actorUserId });
       } catch (error) {
-        const message = error instanceof z.ZodError ? "Tool arguments were invalid." : "The catalog tool failed.";
+        await writeAgentAuditEvent({
+          requestId: context.requestId,
+          actorUserId: context.actorUserId,
+          eventType: "tool",
+          toolName: call.function.name,
+          outcome: error instanceof z.ZodError ? "invalid_arguments" : "failed",
+          durationMs: Date.now() - toolStartedAt,
+        });
+        const message = error instanceof z.ZodError ? "Tool arguments were invalid." : "The requested store tool failed.";
         messages.push({ role: "tool", tool_name: call.function.name, content: JSON.stringify({ error: message }) });
+        continue;
       }
+
+      const toolOutcome =
+        typeof result.content === "object" &&
+        result.content !== null &&
+        "error" in result.content
+          ? "denied_or_not_found"
+          : "success";
+      await writeAgentAuditEvent({
+        requestId: context.requestId,
+        actorUserId: context.actorUserId,
+        eventType: "tool",
+        toolName: call.function.name,
+        outcome: toolOutcome,
+        durationMs: Date.now() - toolStartedAt,
+      });
+      for (const product of result.products) products.set(product.id, product);
+      if (result.filters) lastFilters = result.filters;
+      messages.push({
+        role: "tool",
+        tool_name: call.function.name,
+        content: JSON.stringify(result.content),
+      });
     }
   }
 

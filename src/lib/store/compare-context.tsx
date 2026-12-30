@@ -17,6 +17,7 @@ export interface ComparableProduct {
   imageUrl: string;
   stock: number;
   description?: string;
+  specifications?: Record<string, string>;
   tag?: string | null;
   tagColor?: string | null;
   reason?: string;
@@ -38,6 +39,7 @@ export function toComparableProduct(product: ProductDto | AssistantProduct | Com
       imageUrl: dto.imageUrl,
       stock: dto.stock,
       description: dto.description,
+      specifications: dto.specifications,
       tag: dto.tag,
       tagColor: dto.tagColor,
     };
@@ -56,6 +58,9 @@ export function toComparableProduct(product: ProductDto | AssistantProduct | Com
     imageUrl: String(item.imageUrl ?? ""),
     stock: Number(item.stock ?? 0),
     description: typeof item.description === "string" ? item.description : undefined,
+    specifications: typeof item.specifications === "object" && item.specifications !== null
+      ? Object.fromEntries(Object.entries(item.specifications).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+      : undefined,
     tag: typeof item.tag === "string" ? item.tag : null,
     tagColor: typeof item.tagColor === "string" ? item.tagColor : null,
     reason: typeof item.reason === "string" ? item.reason : undefined,

@@ -42,6 +42,10 @@ export const products = sqliteTable(
     name: text("name").notNull(),
     brand: text("brand").notNull(),
     description: text("description").notNull(),
+    specifications: text("specifications", { mode: "json" })
+      .$type<Record<string, string>>()
+      .notNull()
+      .default(sql`'{}'`),
     price: integer("price").notNull(),
     originalPrice: integer("original_price"),
     rating: integer("rating").notNull().default(0),
@@ -267,10 +271,11 @@ export const orders = sqliteTable(
     couponCode: text("coupon_code"),
     discount: integer("discount").notNull().default(0),
     total: integer("total").notNull(),
-    paymentProvider: text("payment_provider").notNull().default("razorpay"),
+    paymentProvider: text("payment_provider").notNull().default("demo"),
     paymentStatus: text("payment_status", { enum: ["pending", "paid", "failed"] })
       .notNull()
       .default("pending"),
+    paymentReference: text("payment_reference"),
     razorpayOrderId: text("razorpay_order_id"),
     razorpayPaymentId: text("razorpay_payment_id"),
     razorpaySignature: text("razorpay_signature"),
@@ -279,6 +284,7 @@ export const orders = sqliteTable(
   (table) => [
     uniqueIndex("orders_public_token_unique").on(table.publicTokenHash),
     uniqueIndex("orders_number_unique").on(table.orderNumber),
+    uniqueIndex("orders_razorpay_payment_unique").on(table.razorpayPaymentId),
     index("orders_session_idx").on(table.sessionId),
     index("orders_user_idx").on(table.userId),
     check(
@@ -312,6 +318,120 @@ export const orderItems = sqliteTable(
   (table) => [
     index("order_items_order_idx").on(table.orderId),
     check("order_items_quantity_positive", sql`${table.quantity} > 0`),
+  ],
+);
+
+export const shipments = sqliteTable(
+  "shipments",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    carrier: text("carrier", { enum: ["demo", "shiprocket"] }).notNull().default("demo"),
+    trackingNumber: text("tracking_number"),
+    providerOrderId: text("provider_order_id"),
+    providerShipmentId: text("provider_shipment_id"),
+    awbCode: text("awb_code"),
+    status: text("status", {
+      enum: ["pending", "order_created", "label_created", "picked_up", "in_transit", "out_for_delivery", "delivered", "exception", "provider_error"],
+    }).notNull().default("pending"),
+    estimatedDeliveryAt: integer("estimated_delivery_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("shipments_order_unique").on(table.orderId),
+    uniqueIndex("shipments_tracking_unique").on(table.trackingNumber),
+    uniqueIndex("shipments_provider_order_unique").on(table.providerOrderId),
+    uniqueIndex("shipments_provider_shipment_unique").on(table.providerShipmentId),
+    uniqueIndex("shipments_awb_unique").on(table.awbCode),
+    index("shipments_status_idx").on(table.status),
+  ],
+);
+
+export const shipmentEvents = sqliteTable(
+  "shipment_events",
+  {
+    id: text("id").primaryKey(),
+    shipmentId: text("shipment_id")
+      .notNull()
+      .references(() => shipments.id, { onDelete: "cascade" }),
+    status: text("status").notNull(),
+    description: text("description").notNull(),
+    source: text("source", { enum: ["demo", "shiprocket", "admin"] }).notNull(),
+    occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch() * 1000)`),
+  },
+  (table) => [index("shipment_events_shipment_time_idx").on(table.shipmentId, table.occurredAt)],
+);
+
+export const supportRequests = sqliteTable(
+  "support_requests",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requestType: text("request_type", { enum: ["return", "refund", "order_help"] }).notNull(),
+    status: text("status", { enum: ["pending_review", "approved", "rejected", "completed"] })
+      .notNull()
+      .default("pending_review"),
+    reason: text("reason").notNull(),
+    notes: text("notes").notNull().default(""),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("support_requests_order_type_unique").on(table.orderId, table.requestType),
+    index("support_requests_user_created_idx").on(table.userId, table.createdAt),
+  ],
+);
+
+export const reorderReminders = sqliteTable(
+  "reorder_reminders",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    orderItemId: text("order_item_id")
+      .notNull()
+      .references(() => orderItems.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    remindAt: integer("remind_at", { mode: "timestamp_ms" }).notNull(),
+    status: text("status", { enum: ["scheduled", "cancelled"] }).notNull().default("scheduled"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("reorder_reminders_item_user_unique").on(table.orderItemId, table.userId),
+    index("reorder_reminders_due_idx").on(table.status, table.remindAt),
+  ],
+);
+
+export const agentAuditEvents = sqliteTable(
+  "agent_audit_events",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull(),
+    actorUserId: text("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    eventType: text("event_type", { enum: ["request", "tool", "response", "error"] }).notNull(),
+    toolName: text("tool_name"),
+    outcome: text("outcome").notNull(),
+    durationMs: integer("duration_ms"),
+    metadata: text("metadata", { mode: "json" }).$type<Record<string, string | number | boolean>>().notNull().default(sql`'{}'`),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(sql`(unixepoch() * 1000)`),
+  },
+  (table) => [
+    index("agent_audit_request_idx").on(table.requestId, table.createdAt),
+    index("agent_audit_actor_idx").on(table.actorUserId, table.createdAt),
   ],
 );
 

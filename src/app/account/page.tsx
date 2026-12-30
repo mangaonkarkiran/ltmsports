@@ -1,4 +1,4 @@
-import { LogOut, MapPin, Heart } from "lucide-react";
+import { LogOut, MapPin, Heart, Bell } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -10,6 +10,8 @@ import { getAddressesByUserId } from "@/lib/store/addresses";
 import { formatDeliveryWindow, getDeliveryWindow } from "@/lib/store/delivery";
 import { formatPrice } from "@/lib/store/format";
 import { getOrdersByUserId } from "@/lib/store/orders";
+import { getReorderRemindersForUser } from "@/lib/store/support";
+import { CancelReminderButton } from "@/app/components/CancelReminderButton";
 
 export const metadata: Metadata = { title: "Your Account" };
 export const dynamic = "force-dynamic";
@@ -17,7 +19,12 @@ export const dynamic = "force-dynamic";
 export default async function AccountPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const [orders, addresses] = await Promise.all([getOrdersByUserId(user.id), getAddressesByUserId(user.id)]);
+  const [orders, addresses, reminders] = await Promise.all([
+    getOrdersByUserId(user.id),
+    getAddressesByUserId(user.id),
+    getReorderRemindersForUser(user.id),
+  ]);
+  const scheduledReminders = reminders.filter((reminder) => reminder.status === "scheduled");
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -81,6 +88,27 @@ export default async function AccountPage() {
             })}
           </ul>
         )}
+
+        <section className="mt-10">
+          <div className="flex items-center gap-2">
+            <Bell size={18} className="text-primary" />
+            <h2 className="font-[var(--font-barlow)] text-2xl font-bold uppercase">Reorder reminders</h2>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">Saved locally for this demo; no email or notification is sent.</p>
+          {scheduledReminders.length ? (
+            <ul className="mt-4 space-y-2">
+              {scheduledReminders.map((reminder) => (
+                <li key={reminder.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
+                  <div>
+                    <p className="text-sm font-semibold">{reminder.productName}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{reminder.orderNumber} · Reminder date {new Date(reminder.remindAt).toLocaleDateString()}</p>
+                  </div>
+                  <CancelReminderButton reminderId={reminder.id} />
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-sm text-muted-foreground">No active reminders.</p>}
+        </section>
 
         <form action={logoutAction} className="mt-10">
           <button className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md border border-border font-semibold hover:bg-secondary sm:w-auto sm:px-6">

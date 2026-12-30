@@ -1,11 +1,11 @@
 "use client";
 
 import { ArrowRight, CreditCard, Loader2, ShieldCheck } from "lucide-react";
-import { useActionState, useEffect, useRef, useState } from "react";
+import Script from "next/script";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 
-import { checkoutAction, type CheckoutDetails, type CheckoutState } from "@/app/actions/checkout";
+import { checkoutAction, completeRazorpayCheckout, type CheckoutDetails, type CheckoutState } from "@/app/actions/checkout";
 import { formatPrice } from "@/lib/store/format";
-import type { RazorpayOrder } from "@/lib/payments/razorpay";
 
 const initialState: CheckoutState = { message: "" };
 
@@ -21,12 +21,62 @@ interface SavedAddress {
   postalCode: string;
 }
 
-function Field({ name, label, type = "text", autoComplete, required = true, error, defaultValue }: { name: string; label: string; type?: string; autoComplete?: string; required?: boolean; error?: string[]; defaultValue?: string }) {
+interface RazorpayPaymentResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: {
+      key: string;
+      amount: number;
+      currency: string;
+      name: string;
+      description: string;
+      order_id: string;
+      prefill: { name: string; email: string; contact: string };
+      handler: (response: RazorpayPaymentResponse) => void | Promise<void>;
+      modal: { ondismiss: () => void };
+    }) => {
+      open: () => void;
+      on: (event: string, callback: (response: { error?: { description?: string } }) => void) => void;
+    };
+  }
+}
+
+function Field({
+  name,
+  label,
+  type = "text",
+  autoComplete,
+  required = true,
+  error,
+  defaultValue,
+}: {
+  name: string;
+  label: string;
+  type?: string;
+  autoComplete?: string;
+  required?: boolean;
+  error?: string[];
+  defaultValue?: string;
+}) {
   const errorId = `${name}-error`;
   return (
     <label className="block text-sm font-medium">
       {label}
-      <input name={name} type={type} required={required} autoComplete={autoComplete} defaultValue={defaultValue} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} className="mt-1 h-12 w-full rounded-md border border-border bg-secondary px-3 outline-none focus:border-primary" />
+      <input
+        name={name}
+        type={type}
+        required={required}
+        autoComplete={autoComplete}
+        defaultValue={defaultValue}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? errorId : undefined}
+        className="mt-1 h-12 w-full rounded-md border border-border bg-secondary px-3 outline-none focus:border-primary"
+      />
       {error ? <span id={errorId} className="mt-1 block text-xs text-destructive">{error[0]}</span> : null}
     </label>
   );
@@ -35,80 +85,94 @@ function Field({ name, label, type = "text", autoComplete, required = true, erro
 function RazorpayPaymentPanel({
   checkout,
   razorpay,
-  formAction,
-  pending,
-  message,
   onBack,
 }: {
   checkout: CheckoutDetails;
-  razorpay: RazorpayOrder;
-  formAction: (formData: FormData) => void;
-  pending: boolean;
-  message: string;
+  razorpay: NonNullable<CheckoutState["razorpay"]>;
   onBack: () => void;
 }) {
+  const [pending, startTransition] = useTransition();
+  const [message, setMessage] = useState("");
+
+  function openPayment() {
+    if (!window.Razorpay) {
+      setMessage("Razorpay Checkout did not load. Check your connection and try again.");
+      return;
+    }
+    setMessage("");
+    const widget = new window.Razorpay({
+      key: razorpay.keyId,
+      amount: razorpay.amount,
+      currency: razorpay.currency,
+      name: "LTM Sports",
+      description: "Order payment",
+      order_id: razorpay.id,
+      prefill: { name: checkout.guestName, email: checkout.guestEmail, contact: checkout.guestPhone },
+      handler: (response) => {
+        startTransition(async () => {
+          try {
+            await completeRazorpayCheckout({
+              orderId: response.razorpay_order_id,
+              paymentId: response.razorpay_payment_id,
+              signature: response.razorpay_signature,
+              amount: razorpay.amount,
+              expiresAt: razorpay.expiresAt,
+              sessionToken: razorpay.sessionToken,
+              checkout,
+            });
+          } catch (error) {
+            setMessage(error instanceof Error ? error.message : "Could not verify your Razorpay payment.");
+          }
+        });
+      },
+      modal: { ondismiss: () => undefined },
+    });
+    widget.on("payment.failed", (response) => {
+      setMessage(response.error?.description ?? "Payment was not completed. Please try again.");
+    });
+    widget.open();
+  }
+
   return (
-    <form action={formAction} className="space-y-5 rounded-lg border border-border bg-card p-5 sm:p-7">
-      <input type="hidden" name="phase" value="payment" />
-      <input type="hidden" name="razorpayOrderId" value={razorpay.id} />
-      {Object.entries(checkout).map(([name, value]) => (
-        <input key={name} type="hidden" name={name} value={value} />
-      ))}
+    <div className="space-y-5 rounded-lg border border-border bg-card p-5 sm:p-7">
+      <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="afterInteractive" />
       <div className="flex items-center gap-2">
         <CreditCard className="text-primary" size={22} />
         <h2 className="font-[var(--font-barlow)] text-2xl font-bold uppercase">Razorpay payment</h2>
         <span className="ml-auto rounded-full border border-border px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">Test mode</span>
       </div>
       <dl className="rounded-md border border-border bg-secondary/50 p-4 text-sm">
-        <div className="flex justify-between"><dt className="text-muted-foreground">Razorpay order</dt><dd className="font-mono text-xs">{razorpay.id}</dd></div>
-        <div className="mt-2 flex justify-between border-t border-border pt-2 text-base font-semibold"><dt>Amount payable</dt><dd>{formatPrice(razorpay.amount)}</dd></div>
+        <div className="flex justify-between"><dt className="text-muted-foreground">Payment order</dt><dd className="font-mono text-xs">{razorpay.id}</dd></div>
+        <div className="mt-2 flex justify-between border-t border-border pt-2 text-base font-semibold"><dt>Total</dt><dd>{formatPrice(razorpay.amount)}</dd></div>
       </dl>
-      <p className="text-xs text-muted-foreground">This is a simulated Razorpay checkout for demo purposes — no real payment is processed and no card details are collected.</p>
+      <p className="rounded-md bg-amber-500/10 p-3 text-xs text-amber-100">Razorpay Test Mode: use a provider test payment method. No live charge is made.</p>
       <p aria-live="polite" className="text-sm text-destructive">{message}</p>
-      <button type="submit" disabled={pending} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 font-semibold text-primary-foreground disabled:opacity-50">
-        {pending ? (
-          <>
-            <Loader2 size={16} className="animate-spin" /> Processing payment…
-          </>
-        ) : (
-          <>
-            <ShieldCheck size={16} /> Pay {formatPrice(razorpay.amount)} with Razorpay
-          </>
-        )}
+      <button type="button" onClick={openPayment} disabled={pending} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 font-semibold text-primary-foreground disabled:opacity-50">
+        {pending ? <><Loader2 size={16} className="animate-spin" /> Processing payment…</> : <><ShieldCheck size={16} /> Pay with Razorpay ({formatPrice(razorpay.amount)})</>}
       </button>
       <button type="button" onClick={onBack} disabled={pending} className="w-full text-center text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-50">
         Change details
       </button>
-    </form>
+    </div>
   );
 }
 
 export function CheckoutForm({ addresses = [], user }: { addresses?: SavedAddress[]; user: { name: string; email: string } }) {
   const [state, formAction, pending] = useActionState(checkoutAction, initialState);
-  // Addresses are sorted default-first, so a returning customer's saved address is preselected.
   const [selectedId, setSelectedId] = useState<string>(() => addresses[0]?.id ?? "");
   const [showDetails, setShowDetails] = useState(false);
-  const lastRazorpayId = useRef<string | undefined>(undefined);
+  const lastPaymentOrderId = useRef<string | undefined>(undefined);
   const selected = addresses.find((address) => address.id === selectedId);
 
   useEffect(() => {
-    if (state.razorpay?.id !== lastRazorpayId.current) {
-      lastRazorpayId.current = state.razorpay?.id;
+    if (state.razorpay?.id !== lastPaymentOrderId.current) {
+      lastPaymentOrderId.current = state.razorpay?.id;
       setShowDetails(false);
     }
   }, [state.razorpay?.id]);
 
   if (state.stage === "payment" && state.checkout && state.razorpay && !showDetails) {
-    return (
-      <RazorpayPaymentPanel
-        checkout={state.checkout}
-        razorpay={state.razorpay}
-        formAction={formAction}
-        pending={pending}
-        message={state.message}
-        onBack={() => setShowDetails(true)}
-      />
-    );
+    return <RazorpayPaymentPanel checkout={state.checkout} razorpay={state.razorpay} onBack={() => setShowDetails(true)} />;
   }
 
   return (
@@ -122,12 +186,7 @@ export function CheckoutForm({ addresses = [], user }: { addresses?: SavedAddres
               Enter new address
             </button>
             {addresses.map((address) => (
-              <button
-                key={address.id}
-                type="button"
-                onClick={() => setSelectedId(address.id)}
-                className={`h-9 rounded-md border px-3 text-xs font-semibold ${selectedId === address.id ? "border-primary text-primary" : "border-border text-muted-foreground hover:bg-secondary"}`}
-              >
+              <button key={address.id} type="button" onClick={() => setSelectedId(address.id)} className={`h-9 rounded-md border px-3 text-xs font-semibold ${selectedId === address.id ? "border-primary text-primary" : "border-border text-muted-foreground hover:bg-secondary"}`}>
                 {address.label || `${address.city} address`}
               </button>
             ))}
@@ -154,7 +213,7 @@ export function CheckoutForm({ addresses = [], user }: { addresses?: SavedAddres
       </div>
       <p aria-live="polite" className="text-sm text-destructive">{state.message}</p>
       <button type="submit" disabled={pending} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 font-semibold text-primary-foreground disabled:opacity-50">{pending ? "Reviewing order…" : "Continue to payment"} <ArrowRight size={16} /></button>
-      <p className="text-center text-xs text-muted-foreground">Payment is processed via Razorpay (test mode) in this demo.</p>
+      <p className="text-center text-xs text-muted-foreground">Payment is processed by Razorpay Test Mode. Do not enter real card details.</p>
     </form>
   );
 }

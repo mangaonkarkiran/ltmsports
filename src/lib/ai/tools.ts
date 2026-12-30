@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import { getCatalogProducts, getCategories, getProductBySlug } from "@/lib/store/catalog";
+import { getOrderStatusForUser } from "@/lib/store/orders";
 
 import type { OllamaTool } from "./ollama";
 import { PRODUCT_RAG_NAMESPACE, queryRagDocuments } from "./rag-client";
@@ -22,6 +23,10 @@ const detailsSchema = z.object({ slug: z.string().trim().min(1).max(160) });
 const semanticSearchSchema = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.coerce.number().int().min(1).max(6).optional().default(4),
+});
+
+const orderStatusSchema = z.object({
+  order_number: z.string().trim().min(5).max(40).regex(/^[A-Za-z0-9-]+$/),
 });
 
 export const assistantTools: OllamaTool[] = [
@@ -81,6 +86,18 @@ export const assistantTools: OllamaTool[] = [
   {
     type: "function",
     function: {
+      name: "get_my_order_status",
+      description: "Look up a signed-in customer's own order using its exact order number. This is read-only and never returns address, email, phone, or another user's order.",
+      parameters: {
+        type: "object",
+        properties: { order_number: { type: "string", description: "Exact order number shown in the customer's account, such as SN-20261217-AB12CD." } },
+        required: ["order_number"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "present_products",
       description:
         "Finalize your reply once you have matching products from search_products or search_products_semantic. Call this exactly once instead of describing products in plain text.",
@@ -112,6 +129,10 @@ export interface ToolResult {
   products: AssistantProduct[];
   // Search criteria that produced these products, used to sync the /products grid to the chat.
   filters?: AssistantCatalogFilters;
+}
+
+export interface AssistantToolContext {
+  userId: string | null;
 }
 
 async function searchProducts(input: unknown): Promise<ToolResult> {
@@ -183,10 +204,12 @@ async function searchProducts(input: unknown): Promise<ToolResult> {
     name: product.name,
     brand: product.brand,
     category: product.category,
+    category_slug: product.categorySlug,
     price_inr: product.price / 100,
     original_price_inr: product.originalPrice === null ? null : product.originalPrice / 100,
     rating: product.rating,
     stock: product.stock,
+    specifications: product.specifications ?? {},
   }));
   return {
     products,
@@ -232,6 +255,8 @@ async function getProductDetails(input: unknown): Promise<ToolResult> {
         original_price_inr: assistantProduct.originalPrice === null ? null : assistantProduct.originalPrice / 100,
         rating: assistantProduct.rating,
         stock: assistantProduct.stock,
+        category_slug: assistantProduct.categorySlug,
+        specifications: assistantProduct.specifications ?? {},
       },
       description: product.description,
       variants: product.variants?.filter((variant) => variant.stock > 0),
@@ -264,10 +289,12 @@ async function semanticSearchProducts(input: unknown): Promise<ToolResult> {
     name: product.name,
     brand: product.brand,
     category: product.category,
+    category_slug: product.categorySlug,
     price_inr: product.price / 100,
     original_price_inr: product.originalPrice === null ? null : product.originalPrice / 100,
     rating: product.rating,
     stock: product.stock,
+    specifications: product.specifications ?? {},
   }));
   return {
     products: list,
@@ -281,10 +308,45 @@ async function semanticSearchProducts(input: unknown): Promise<ToolResult> {
   };
 }
 
-export async function executeAssistantTool(name: string, input: unknown): Promise<ToolResult> {
+async function getMyOrderStatus(input: unknown, context: AssistantToolContext): Promise<ToolResult> {
+  const { order_number: orderNumber } = orderStatusSchema.parse(input);
+  if (!context.userId) {
+    return { products: [], content: { error: "Sign in to look up an order. Order details are only available to the account that owns them." } };
+  }
+  const order = await getOrderStatusForUser(orderNumber, context.userId);
+  if (!order) return { products: [], content: { error: "No order with that number was found in your account." } };
+  return {
+    products: [],
+    content: {
+      order_number: order.orderNumber,
+      status: order.status,
+      payment_status: order.paymentStatus,
+      placed_at: order.createdAt.toISOString(),
+      total_inr: order.total / 100,
+      items: order.items.map((item) => ({ product: item.productName, quantity: item.quantity })),
+      shipment: order.shipment ? {
+        carrier: order.shipment.carrier,
+        tracking_number: order.shipment.trackingNumber,
+        status: order.shipment.status,
+        events: order.shipmentEvents.slice(0, 5).map((event) => ({
+          status: event.status,
+          description: event.description,
+          occurred_at: event.occurredAt.toISOString(),
+          source: event.source,
+        })),
+      } : null,
+      note: order.shipment?.carrier === "demo"
+        ? "Shipment events are simulated demo events, not carrier-confirmed updates."
+        : "Status is from the LTM Sports order record. Do not infer shipment details when live events are unavailable.",
+    },
+  };
+}
+
+export async function executeAssistantTool(name: string, input: unknown, context: AssistantToolContext = { userId: null }): Promise<ToolResult> {
   if (name === "search_products") return searchProducts(input);
   if (name === "list_categories") return listCategories();
   if (name === "get_product_details") return getProductDetails(input);
   if (name === "search_products_semantic") return semanticSearchProducts(input);
+  if (name === "get_my_order_status") return getMyOrderStatus(input, context);
   return { products: [], content: { error: "Unknown tool." } };
 }

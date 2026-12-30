@@ -1,9 +1,9 @@
 
 # LTM Sports
 
-An anonymous-first ecommerce application built with Next.js App Router, React, Tailwind CSS, Drizzle ORM, and SQLite. Products, variants, inventory, recommendation collections, carts, orders, and admin sessions are stored in SQLite.
+An ecommerce application built with Next.js App Router, React, Tailwind CSS, Drizzle ORM, and SQLite. Products, variants, inventory, recommendation collections, carts, orders, customer accounts, and admin sessions are stored in SQLite.
 
-The visual direction originated in the Figma recommendation-widget prototype linked in [ATTRIBUTIONS.md](ATTRIBUTIONS.md). The application is now backend-driven and does not include customer accounts.
+The visual direction originated in the Figma recommendation-widget prototype linked in [ATTRIBUTIONS.md](ATTRIBUTIONS.md). Customers can create accounts, manage orders, and use the storefront's shopping assistant.
 
 See [Architecture](docs/ARCHITECTURE.md) for system diagrams, request flows, data ownership, security boundaries, and deployment constraints. A migration plan for a standalone commerce core plus a separate agent orchestration package is documented in [docs/STANDALONE_ARCHITECTURE.md](docs/STANDALONE_ARCHITECTURE.md).
 
@@ -71,9 +71,8 @@ this storefront chat flow. The Python agent's separate `/v1/agent/run` endpoint 
 
 ## Local Shopping Assistant
 
-The read-only Gear Guide asks the Python agent for model responses and executes catalog tools
-against the storefront's SQLite database. Product cards come from structured catalog data.
-It can recommend products, but cannot modify the cart or perform checkout.
+The Gear Guide asks the Python agent for model responses and executes catalog and authenticated
+order-status tools against the storefront database. It cannot modify the cart or perform checkout.
 
 The API limits conversation size, tool iterations, request duration, and request frequency. Chat
 history is retained only in browser `sessionStorage` and can be cleared from the panel. If the
@@ -97,17 +96,23 @@ pnpm db:seed      # idempotently seed the catalog and collections
 
 The first cart mutation creates a random HttpOnly cookie and stores only its SHA-256 hash in SQLite. Active carts expire after 30 days. Clearing the browser cookie removes access to that cart.
 
-Checkout requires signing in, collects contact and delivery details, then routes through a dummy Razorpay payment step (test mode; no real charges, no card details collected) before creating a confirmed order tied to the account. Product prices and stock are re-read inside one SQLite transaction. The order confirmation URL contains a separate high-entropy token; only its hash is stored.
+Checkout requires signing in, collects contact and delivery details, then presents a local demo payment step before creating an order tied to the account. No real payment is made. Demo intents expire after 15 minutes; configure `DEMO_PAYMENT_SECRET` in `.env.local` if local development needs intents to remain verifiable across a server restart. Product prices and stock are re-read inside one SQLite transaction. The order confirmation URL contains a separate high-entropy token; only its hash is stored.
 
 ## Administration
 
 Admin access is separate from customer sessions. A valid password creates an eight-hour, revocable, server-stored admin session with a Strict HttpOnly cookie. Admin product creation and editing revalidate storefront catalog routes. Existing multi-variant products retain their seeded variants; newly created products start with one default variant.
 
+Admins can review and update manually submitted support requests and advance simulated shipment statuses. Shipment events are locally recorded and are not confirmed by Shiprocket or another carrier.
+
+## Order support and reorder reminders
+
+Signed-in customers can view their orders and simulated shipment timeline, submit a support request for manual review, and opt into or cancel a stored reorder reminder. No email, notification, return label, automatic refund, or replenishment prediction is sent or created. Support status changes are admin-reviewed.
+
 ## Persistence and Backups
 
 The default database is `data/ltm-sports.db`. SQLite WAL and foreign keys are enabled. Back up the database while the app is stopped, or use SQLite's online backup tooling. Restore by replacing the database file while the server is stopped.
 
-The database path and all secrets are ignored by Git. Migrations and deterministic seed code are committed.
+The database path and local secrets are ignored by Git. Migrations and deterministic seed code are committed. After updating the code, apply schema migrations to your local database with `pnpm db:migrate`; do not point this local command at a production/Turso database unless you intend to migrate it.
 
 ## Deployment (Docker Compose)
 
